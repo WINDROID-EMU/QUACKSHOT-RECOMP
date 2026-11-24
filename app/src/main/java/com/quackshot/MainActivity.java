@@ -3,6 +3,7 @@ package com.quackshot;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
+import android.media.MediaPlayer;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
@@ -317,6 +318,9 @@ public class MainActivity extends Activity implements RetroAchievementsManager.A
 
     @Override
     public void onAchievementUnlocked(Achievement achievement) {
+        // Tocar o som oficial de conquista
+        playAchievementSound();
+
         Toast toast = Toast.makeText(
                 this,
                 "🏆 Conquista Desbloqueada!\n" + achievement.getTitle() + " (" + achievement.getPoints() + " pts)\n" + achievement.getDescription(),
@@ -324,6 +328,23 @@ public class MainActivity extends Activity implements RetroAchievementsManager.A
         );
         toast.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL, 0, 40);
         toast.show();
+    }
+
+    private void playAchievementSound() {
+        try {
+            MediaPlayer mediaPlayer = MediaPlayer.create(this, R.raw.achievement_sound);
+            if (mediaPlayer != null) {
+                mediaPlayer.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+                    @Override
+                    public void onCompletion(MediaPlayer mp) {
+                        mp.release();
+                    }
+                });
+                mediaPlayer.start();
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Falha ao tocar som da conquista", t);
+        }
     }
 
     // Genesis Pad Button Bits (genesis_bus.h)
