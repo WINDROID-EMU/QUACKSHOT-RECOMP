@@ -52,21 +52,47 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Botão de Iniciar Jogo (Opcional sem login obrigatório) -->
-    <Button
-        android:id="@+id/btn_start_game"
+    <!-- Menu Inferior de Ações: CONTINUE (se houver save) e NOVO JOGO / INICIAR JOGO -->
+    <LinearLayout
+        android:id="@+id/bottom_buttons_container"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|center_horizontal"
         android:layout_marginBottom="28dp"
-        android:text="▶ INICIAR JOGO"
-        android:textSize="18sp"
-        android:textStyle="bold"
-        android:textColor="#FFFFFF"
-        android:background="@android:color/transparent"
-        android:paddingLeft="32dp"
-        android:paddingRight="32dp"
-        android:paddingTop="12dp"
-        android:paddingBottom="12dp" />
+        android:orientation="horizontal"
+        android:gravity="center">
+
+        <!-- Botão CONTINUE: visível apenas quando há save nativo do jogo -->
+        <Button
+            android:id="@+id/btn_continue_game"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="16dp"
+            android:text="★ CONTINUE"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:textColor="#FFD700"
+            android:background="@android:color/transparent"
+            android:paddingLeft="24dp"
+            android:paddingRight="24dp"
+            android:paddingTop="12dp"
+            android:paddingBottom="12dp"
+            android:visibility="gone" />
+
+        <!-- Botão Iniciar Jogo / Novo Jogo -->
+        <Button
+            android:id="@+id/btn_start_game"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="▶ INICIAR JOGO"
+            android:textSize="18sp"
+            android:textStyle="bold"
+            android:textColor="#FFFFFF"
+            android:background="@android:color/transparent"
+            android:paddingLeft="24dp"
+            android:paddingRight="24dp"
+            android:paddingTop="12dp"
+            android:paddingBottom="12dp" />
+    </LinearLayout>
 
 </FrameLayout>

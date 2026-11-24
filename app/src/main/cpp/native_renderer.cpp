@@ -23,18 +23,146 @@ extern "C" {
 extern void glue_reset_frame_sync(void);
 extern void glue_run_game_frame(void);
 extern void glue_service_vblank(void);
+extern uint8_t g_ram[0x10000];
 }
 
 #include <time.h>
+
+#define LOG_TAG "NativeRenderer"
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
 static inline uint64_t get_time_ns(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000000ULL + ts.tv_nsec;
 }
-#define LOG_TAG "NativeRenderer"
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
-#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+
+// Sistema de Save Nativo Quackshot
+#define QUACKSHOT_SAVE_MAGIC 0x51554143 // "QUAC"
+#define QUACKSHOT_SAVE_VERSION 1
+
+#pragma pack(push, 1)
+typedef struct {
+    uint32_t magic;
+    uint32_t version;
+    uint32_t timestamp;
+    uint16_t stage;        // RAM 0x8F34
+    uint16_t health;       // RAM 0x8F96
+    uint16_t lives;        // RAM 0x8F98
+    uint16_t checkpoint_x; // RAM 0x8FB8
+    uint16_t checkpoint_y; // RAM 0x8FBA
+    uint16_t checkpoint_mask; // RAM 0x8FB0
+    uint8_t  flag_planted; // RAM 0xEE5C
+    uint8_t  flags_ee[0x100]; // 0xEE00 - 0xEEFF (Quest items, flags de fase)
+    uint8_t  ram_8f[0x100];   // 0x8F00 - 0x8FFF (Estado do jogador, inventário, armas)
+    uint32_t checksum;
+} QuackshotNativeSave;
+#pragma pack(pop)
+
+static char g_save_path[512] = {0};
+static volatile int g_request_continue = 0;
+static uint8_t g_last_ee5c = 0;
+
+static uint32_t calculate_save_checksum(const QuackshotNativeSave* save) {
+    const uint8_t* p = (const uint8_t*)save;
+    size_t len = offsetof(QuackshotNativeSave, checksum);
+    uint32_t crc = 0x811c9dc5;
+    for (size_t i = 0; i < len; ++i) {
+        crc ^= p[i];
+        crc *= 0x01000193;
+    }
+    return crc;
+}
+
+static void save_quackshot_native_state(void) {
+    if (g_save_path[0] == '\0') return;
+
+    QuackshotNativeSave save;
+    memset(&save, 0, sizeof(save));
+    save.magic = QUACKSHOT_SAVE_MAGIC;
+    save.version = QUACKSHOT_SAVE_VERSION;
+    save.timestamp = (uint32_t)time(NULL);
+
+    save.stage = ((uint16_t)g_ram[0x8F34] << 8) | g_ram[0x8F35];
+    save.health = ((uint16_t)g_ram[0x8F96] << 8) | g_ram[0x8F97];
+    save.lives = ((uint16_t)g_ram[0x8F98] << 8) | g_ram[0x8F99];
+    save.checkpoint_x = ((uint16_t)g_ram[0x8FB8] << 8) | g_ram[0x8FB9];
+    save.checkpoint_y = ((uint16_t)g_ram[0x8FBA] << 8) | g_ram[0x8FBB];
+    save.checkpoint_mask = ((uint16_t)g_ram[0x8FB0] << 8) | g_ram[0x8FB1];
+    save.flag_planted = g_ram[0xEE5C];
+
+    memcpy(save.flags_ee, &g_ram[0xEE00], 0x100);
+    memcpy(save.ram_8f, &g_ram[0x8F00], 0x100);
+
+    save.checksum = calculate_save_checksum(&save);
+
+    FILE* f = fopen(g_save_path, "wb");
+    if (f) {
+        fwrite(&save, 1, sizeof(save), f);
+        fclose(f);
+        LOGI(">>> AUTOSAVE NATIVO CONCLUÍDO! Salvo em: %s (Stage=%u, Health=%u, Lives=%u, Flag=%u)",
+             g_save_path, save.stage, save.health, save.lives, save.flag_planted);
+    } else {
+        LOGE("Falha ao salvar save nativo em %s", g_save_path);
+    }
+}
+
+static int load_quackshot_native_state(void) {
+    if (g_save_path[0] == '\0') return 0;
+
+    FILE* f = fopen(g_save_path, "rb");
+    if (!f) {
+        LOGI("Nenhum save nativo encontrado em %s", g_save_path);
+        return 0;
+    }
+
+    QuackshotNativeSave save;
+    size_t read_bytes = fread(&save, 1, sizeof(save), f);
+    fclose(f);
+
+    if (read_bytes != sizeof(save) || save.magic != QUACKSHOT_SAVE_MAGIC) {
+        LOGE("Save nativo corrompido ou formato incompatível.");
+        return 0;
+    }
+
+    if (save.checksum != calculate_save_checksum(&save)) {
+        LOGE("Checksum do save nativo inválido!");
+        return 0;
+    }
+
+    // Restaura o progresso nativo na WRAM do Genesis
+    memcpy(&g_ram[0xEE00], save.flags_ee, 0x100);
+    memcpy(&g_ram[0x8F00], save.ram_8f, 0x100);
+
+    g_ram[0x8F34] = (uint8_t)(save.stage >> 8);
+    g_ram[0x8F35] = (uint8_t)(save.stage & 0xFF);
+
+    g_ram[0x8F96] = (uint8_t)(save.health >> 8);
+    g_ram[0x8F97] = (uint8_t)(save.health & 0xFF);
+
+    g_ram[0x8F98] = (uint8_t)(save.lives >> 8);
+    g_ram[0x8F99] = (uint8_t)(save.lives & 0xFF);
+
+    g_ram[0x8FB8] = (uint8_t)(save.checkpoint_x >> 8);
+    g_ram[0x8FB9] = (uint8_t)(save.checkpoint_x & 0xFF);
+
+    g_ram[0x8FBA] = (uint8_t)(save.checkpoint_y >> 8);
+    g_ram[0x8FBB] = (uint8_t)(save.checkpoint_y & 0xFF);
+
+    g_ram[0x8FB0] = (uint8_t)(save.checkpoint_mask >> 8);
+    g_ram[0x8FB1] = (uint8_t)(save.checkpoint_mask & 0xFF);
+
+    g_ram[0xEE5C] = save.flag_planted;
+
+    // Coloca o jogo no Modo 1 (Mapa de Fases / Avião) para continuar diretamente a campanha
+    g_ram[0xFF18] = 0x00;
+    g_ram[0xFF19] = 0x01; // Modo 1
+
+    LOGI(">>> SAVE NATIVO CARREGADO COM SUCESSO! Stage=%u, Health=%u, Lives=%u, Checkpoint=(%u,%u)",
+         save.stage, save.health, save.lives, save.checkpoint_x, save.checkpoint_y);
+    return 1;
+}
 
 #define GENESIS_WIDTH 320
 #define GENESIS_HEIGHT 224
@@ -131,6 +259,24 @@ static void* render_loop(void* arg) {
             glue_service_vblank();
             glue_end_of_wall_frame();
 
+            // Hook do Autosave Nativo: quando Donald fincar a bandeira na fase
+            uint8_t current_ee5c = g_ram[0xEE5C];
+            if (current_ee5c != 0 && g_last_ee5c == 0) {
+                LOGI("Donald fincou a bandeira de checkpoint (0xEE5C mudou para %02X)! Executando Autosave...", current_ee5c);
+                save_quackshot_native_state();
+            }
+            g_last_ee5c = current_ee5c;
+
+            // Hook do Continue Nativo: ao iniciar o jogo vindo do botão CONTINUE
+            if (g_request_continue) {
+                // Aguarda o jogo passar da rotina inicial do M68K para injetar o save
+                if (g_ram[0xFF19] == 0x00 || g_ram[0xFF19] == 0x01) {
+                    if (load_quackshot_native_state()) {
+                        g_request_continue = 0;
+                    }
+                }
+            }
+
             // Envia áudio sintetizado para OpenSL ES
             if (fm_n > 0) {
                 native_audio_enqueue_samples(s_fm_buf, fm_n);
@@ -213,6 +359,22 @@ Java_com_quackshot_NativeGameView_nativeStartGame(JNIEnv* env, jobject thiz, jst
     }
 
     env->ReleaseStringUTFChars(rom_path_j, rom_path);
+}
+
+JNIEXPORT void JNICALL
+Java_com_quackshot_NativeGameView_nativeSetSavePath(JNIEnv* env, jobject thiz, jstring save_path_j) {
+    const char *save_path = env->GetStringUTFChars(save_path_j, NULL);
+    if (save_path) {
+        snprintf(g_save_path, sizeof(g_save_path), "%s", save_path);
+        LOGI("Caminho do Save Nativo configurado: %s", g_save_path);
+        env->ReleaseStringUTFChars(save_path_j, save_path);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_quackshot_NativeGameView_nativeSetRequestContinue(JNIEnv* env, jobject thiz, jboolean do_continue) {
+    g_request_continue = do_continue ? 1 : 0;
+    LOGI("nativeSetRequestContinue: %d", g_request_continue);
 }
 
 JNIEXPORT void JNICALL

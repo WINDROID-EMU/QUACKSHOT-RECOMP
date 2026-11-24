@@ -30,15 +30,19 @@ import java.util.List;
 
 public class MainActivity extends Activity implements RetroAchievementsManager.AchievementListener {
     private static final String TAG = "MainActivity";
+    private static final String NATIVE_SAVE_FILENAME = "quackshot.sav";
     private RetroAchievementsManager raManager;
     private ImageView titleImageView;
     private Button btnStartGame;
+    private Button btnContinueGame;
+    private LinearLayout bottomButtonsContainer;
     private LinearLayout raButtonContainer;
     private TextView raStatusText;
     private NativeGameView nativeGameView;
     private boolean gameStarted = false;
 
     private String extractedRomPath = null;
+    private String nativeSavePath = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -59,9 +63,26 @@ public class MainActivity extends Activity implements RetroAchievementsManager.A
 
         titleImageView = (ImageView) findViewById(R.id.title_image_view);
         btnStartGame = (Button) findViewById(R.id.btn_start_game);
+        btnContinueGame = (Button) findViewById(R.id.btn_continue_game);
+        bottomButtonsContainer = (LinearLayout) findViewById(R.id.bottom_buttons_container);
         raButtonContainer = (LinearLayout) findViewById(R.id.ra_button_container);
         raStatusText = (TextView) findViewById(R.id.ra_status_text);
         nativeGameView = (NativeGameView) findViewById(R.id.native_game_view);
+
+        // Caminho do save nativo
+        java.io.File saveFile = new java.io.File(getFilesDir(), NATIVE_SAVE_FILENAME);
+        nativeSavePath = saveFile.getAbsolutePath();
+        nativeGameView.setSavePath(nativeSavePath);
+
+        // Verifica existência de save nativo para exibir botão CONTINUE
+        if (saveFile.exists() && saveFile.length() > 0) {
+            btnContinueGame.setVisibility(View.VISIBLE);
+            btnStartGame.setText("NOVO JOGO");
+            Log.i(TAG, "Save nativo detectado em: " + nativeSavePath);
+        } else {
+            btnContinueGame.setVisibility(View.GONE);
+            btnStartGame.setText("▶ INICIAR JOGO");
+        }
 
         // Inicializar RetroAchievements
         raManager = RetroAchievementsManager.getInstance(this);
@@ -81,11 +102,19 @@ public class MainActivity extends Activity implements RetroAchievementsManager.A
             }
         });
 
-        // Botão para entrar direto no jogo (login não é obrigatório)
+        // Botão CONTINUE: continua campanha salva diretamente
+        btnContinueGame.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startGameplay(true);
+            }
+        });
+
+        // Botão para entrar direto no jogo (Novo Jogo / Iniciar)
         btnStartGame.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                startGameplay();
+                startGameplay(false);
             }
         });
 
@@ -107,20 +136,27 @@ public class MainActivity extends Activity implements RetroAchievementsManager.A
         }
     }
 
-    private void startGameplay() {
+    private void startGameplay(boolean isContinue) {
         if (gameStarted) return;
         gameStarted = true;
 
-        Log.i(TAG, "Iniciando Gameplay direta...");
+        Log.i(TAG, "Iniciando Gameplay (Continue=" + isContinue + ")...");
 
         // Ocultar elementos da interface inicial
         titleImageView.setVisibility(View.GONE);
+        if (bottomButtonsContainer != null) {
+            bottomButtonsContainer.setVisibility(View.GONE);
+        }
         btnStartGame.setVisibility(View.GONE);
+        btnContinueGame.setVisibility(View.GONE);
         raButtonContainer.setVisibility(View.GONE);
 
         if (extractedRomPath == null) {
             extractedRomPath = RomLoader.getOrExtractRomPath(this);
         }
+
+        // Configura se deve continuar save na camada nativa
+        nativeGameView.setRequestContinue(isContinue);
 
         // Iniciar loop na camada nativa
         nativeGameView.startGame(extractedRomPath);

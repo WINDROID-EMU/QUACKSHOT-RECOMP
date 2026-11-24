@@ -38,6 +38,14 @@ public class NativeGameView extends SurfaceView implements SurfaceHolder.Callbac
         nativeStartGame(romPath);
     }
 
+    public void setSavePath(String savePath) {
+        nativeSetSavePath(savePath);
+    }
+
+    public void setRequestContinue(boolean doContinue) {
+        nativeSetRequestContinue(doContinue);
+    }
+
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
         Log.i(TAG, "SurfaceView criada, repassando para ANativeWindow C++...");
@@ -63,6 +71,8 @@ public class NativeGameView extends SurfaceView implements SurfaceHolder.Callbac
     private native void nativeOnSurfaceCreated(Surface surface);
     private native void nativeOnSurfaceDestroyed();
     private native void nativeStartGame(String romPath);
+    private native void nativeSetSavePath(String savePath);
+    private native void nativeSetRequestContinue(boolean doContinue);
     private native void nativeSetPadState(int mask);
     public native void nativeUpdateFrame(int[] pixels);
 }
