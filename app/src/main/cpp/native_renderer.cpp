@@ -62,7 +62,11 @@ typedef struct {
 
 static char g_save_path[512] = {0};
 static volatile int g_request_continue = 0;
+static volatile int g_continuing_save_active = 0;
 static uint8_t g_last_ee5c = 0;
+static uint16_t g_last_cp_x = 0;
+static uint16_t g_last_cp_y = 0;
+static uint64_t g_game_frame_count = 0;
 
 static uint32_t calculate_save_checksum(const QuackshotNativeSave* save) {
     const uint8_t* p = (const uint8_t*)save;
@@ -92,6 +96,12 @@ static void save_quackshot_native_state(void) {
     save.checkpoint_mask = ((uint16_t)g_ram[0x8FB0] << 8) | g_ram[0x8FB1];
     save.flag_planted = g_ram[0xEE5C];
 
+    // Validação de sanidade: nunca sobrescreve o save com valores nulos de Donald morto/inativo
+    if (save.stage == 0 && save.health == 0 && save.lives == 0) {
+        LOGE("Ignorando tentativa de autosave com RAM zerada (Stage=0, HP=0, Lives=0)");
+        return;
+    }
+
     memcpy(save.flags_ee, &g_ram[0xEE00], 0x100);
     memcpy(save.ram_8f, &g_ram[0x8F00], 0x100);
 
@@ -101,8 +111,8 @@ static void save_quackshot_native_state(void) {
     if (f) {
         fwrite(&save, 1, sizeof(save), f);
         fclose(f);
-        LOGI(">>> AUTOSAVE NATIVO CONCLUÍDO! Salvo em: %s (Stage=%u, Health=%u, Lives=%u, Flag=%u)",
-             g_save_path, save.stage, save.health, save.lives, save.flag_planted);
+        LOGI(">>> AUTOSAVE NATIVO CONCLUÍDO! Salvo em: %s (Stage=%u, Health=%u, Lives=%u, Flag=%u, Checkpoint=(%u,%u))",
+             g_save_path, save.stage, save.health, save.lives, save.flag_planted, save.checkpoint_x, save.checkpoint_y);
     } else {
         LOGE("Falha ao salvar save nativo em %s", g_save_path);
     }
@@ -150,18 +160,49 @@ static int load_quackshot_native_state(void) {
     g_ram[0x8FBA] = (uint8_t)(save.checkpoint_y >> 8);
     g_ram[0x8FBB] = (uint8_t)(save.checkpoint_y & 0xFF);
 
-    g_ram[0x8FB0] = (uint8_t)(save.checkpoint_mask >> 8);
-    g_ram[0x8FB1] = (uint8_t)(save.checkpoint_mask & 0xFF);
+    // Marca checkpoint ativo (bit 7) e restaura flags
+    uint16_t restored_mask = save.checkpoint_mask | 0x8080;
+    g_ram[0x8FB0] = (uint8_t)(restored_mask >> 8);
+    g_ram[0x8FB1] = (uint8_t)(restored_mask & 0xFF);
 
     g_ram[0xEE5C] = save.flag_planted;
 
-    // Coloca o jogo no Modo 1 (Mapa de Fases / Avião) para continuar diretamente a campanha
-    g_ram[0xFF18] = 0x00;
-    g_ram[0xFF19] = 0x01; // Modo 1
+    g_last_cp_x = save.checkpoint_x;
+    g_last_cp_y = save.checkpoint_y;
+    g_last_ee5c = save.flag_planted;
+    g_continuing_save_active = 1;
 
-    LOGI(">>> SAVE NATIVO CARREGADO COM SUCESSO! Stage=%u, Health=%u, Lives=%u, Checkpoint=(%u,%u)",
-         save.stage, save.health, save.lives, save.checkpoint_x, save.checkpoint_y);
+    LOGI(">>> SAVE NATIVO CARREGADO COM SUCESSO! Stage=%u, Health=%u, Lives=%u, Checkpoint=(%u,%u), Mask=0x%04X",
+         save.stage, save.health, save.lives, save.checkpoint_x, save.checkpoint_y, restored_mask);
     return 1;
+}
+
+// Hook chamado quando a tela de título do Quackshot faz transição para a campanha
+extern "C" void quackshot_on_mode1_transition(void) {
+    if (g_request_continue) {
+        LOGI(">>> quackshot_on_mode1_transition: Injetando save nativo...");
+        if (load_quackshot_native_state()) {
+            g_request_continue = 0;
+            // Se Donald tinha um checkpoint salvo na fase, entra diretamente no Modo 6 (Stage Start)
+            uint16_t cp_x = ((uint16_t)g_ram[0x8FB8] << 8) | g_ram[0x8FB9];
+            if (cp_x > 0) {
+                LOGI(">>> Checkpoint detectado no save (%u)! Redirecionando direto para Modo 6 (Stage)", cp_x);
+                g_ram[0xFF18] = 0x00;
+                g_ram[0xFF19] = 0x06; // Modo 6: inicia fase direto no checkpoint
+            }
+        } else {
+            g_request_continue = 0;
+        }
+    }
+}
+
+// Hook chamado em quackshot_part11.c para evitar reset de HP e vidas se estiver continuando save ativo
+extern "C" int quackshot_is_continuing_save(void) {
+    if (g_continuing_save_active) {
+        g_continuing_save_active = 0; // Consumido na primeira entrada de fase
+        return 1;
+    }
+    return 0;
 }
 
 #define GENESIS_WIDTH 320
@@ -259,21 +300,34 @@ static void* render_loop(void* arg) {
             glue_service_vblank();
             glue_end_of_wall_frame();
 
-            // Hook do Autosave Nativo: quando Donald fincar a bandeira na fase
-            uint8_t current_ee5c = g_ram[0xEE5C];
-            if (current_ee5c != 0 && g_last_ee5c == 0) {
-                LOGI("Donald fincou a bandeira de checkpoint (0xEE5C mudou para %02X)! Executando Autosave...", current_ee5c);
-                save_quackshot_native_state();
-            }
-            g_last_ee5c = current_ee5c;
+            // Hook do Autosave Nativo: quando Donald fincar a bandeira na fase ou passar por checkpoint
+            g_game_frame_count++;
+            uint8_t mode = g_ram[0xFF19];
+            // Executa autosave apenas durante o jogo ativo nas fases (modos 4, 5, 6, 7) e após inicialização
+            if (mode >= 4 && mode <= 7 && g_game_frame_count > 120) {
+                uint8_t current_ee5c = g_ram[0xEE5C];
+                uint16_t cur_cp_x = ((uint16_t)g_ram[0x8FB8] << 8) | g_ram[0x8FB9];
+                uint16_t cur_cp_y = ((uint16_t)g_ram[0x8FBA] << 8) | g_ram[0x8FBB];
 
-            // Hook do Continue Nativo: ao iniciar o jogo vindo do botão CONTINUE
+                // Donald fincou bandeira (0xEE5C != 0) ou coordenadas de checkpoint foram registradas
+                bool flag_planted_now = (current_ee5c != 0 && g_last_ee5c == 0);
+                bool cp_coords_updated = (cur_cp_x > 0 && (cur_cp_x != g_last_cp_x || cur_cp_y != g_last_cp_y));
+
+                if (flag_planted_now || cp_coords_updated) {
+                    LOGI("Autosave disparado! Flag=%u (era %u), Checkpoint=(%u,%u) (era %u,%u)",
+                         current_ee5c, g_last_ee5c, cur_cp_x, cur_cp_y, g_last_cp_x, g_last_cp_y);
+                    save_quackshot_native_state();
+                    g_last_cp_x = cur_cp_x;
+                    g_last_cp_y = cur_cp_y;
+                }
+                g_last_ee5c = current_ee5c;
+            }
+
+            // Hook do Continue Nativo: se o usuário clicou em CONTINUE, avança a tela de título
             if (g_request_continue) {
-                // Aguarda o jogo passar da rotina inicial do M68K para injetar o save
-                if (g_ram[0xFF19] == 0x00 || g_ram[0xFF19] == 0x01) {
-                    if (load_quackshot_native_state()) {
-                        g_request_continue = 0;
-                    }
+                // Se a CPU M68K está na tela de título (Modo 0), injeta START no controle para sair da tela de título
+                if (g_ram[0xFF19] == 0x00 && g_game_frame_count > 30) {
+                    machine_set_pad(0, g_pad_state | 0x0080); // 0x0080 = GPAD_START
                 }
             }
 
