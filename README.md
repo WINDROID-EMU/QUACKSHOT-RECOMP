@@ -1,3 +1,4 @@
+# QuackShot Recomp
 <p align="center">
   <img src="ico.png" alt="QuackShot Genesis Recomp" width="180" />
 </p>
