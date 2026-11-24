@@ -1,11 +1,14 @@
 package com.quackshot;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
+import android.content.pm.PackageManager;
 import android.media.MediaPlayer;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.InputDevice;
@@ -26,11 +29,13 @@ import android.widget.Toast;
 import com.quackshot.ra.Achievement;
 import com.quackshot.ra.RetroAchievementsManager;
 
+import java.io.File;
 import java.util.List;
 
 public class MainActivity extends Activity implements RetroAchievementsManager.AchievementListener {
     private static final String TAG = "MainActivity";
     private static final String NATIVE_SAVE_FILENAME = "quackshot.sav";
+    private static final int REQ_STORAGE_PERMISSION = 101;
     private RetroAchievementsManager raManager;
     private ImageView titleImageView;
     private Button btnStartGame;
@@ -70,9 +75,17 @@ public class MainActivity extends Activity implements RetroAchievementsManager.A
         nativeGameView = (NativeGameView) findViewById(R.id.native_game_view);
 
         // Caminho do save nativo
-        java.io.File saveFile = new java.io.File(getFilesDir(), NATIVE_SAVE_FILENAME);
+        // Android 10+: getExternalFilesDir não precisa de permissão em tempo de execução
+        // Android 9 e abaixo: usa getFilesDir() como fallback seguro
+        File saveDir = resolvesSaveDirectory();
+        java.io.File saveFile = new java.io.File(saveDir, NATIVE_SAVE_FILENAME);
         nativeSavePath = saveFile.getAbsolutePath();
         nativeGameView.setSavePath(nativeSavePath);
+
+        // Android 9 e abaixo: solicita permissão de armazenamento externo antes de prosseguir
+        if (Build.VERSION.SDK_INT < 29) {
+            requestStoragePermissionIfNeeded();
+        }
 
         // Verifica existência de save nativo para exibir botão CONTINUE
         if (saveFile.exists() && saveFile.length() > 0) {
@@ -556,6 +569,63 @@ public class MainActivity extends Activity implements RetroAchievementsManager.A
                 | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                 | View.SYSTEM_UI_FLAG_FULLSCREEN
             );
+        }
+    }
+
+    // ─── Utilitários de Save e Permissão ─────────────────────────────────────
+
+    /**
+     * Retorna o diretório onde o save nativo será armazenado.
+     * - Android 10+ (Q): getExternalFilesDir() acessível sem permissão em tempo de execução.
+     * - Android 9-: tenta getExternalFilesDir(); se null (sem cartão), cai para getFilesDir().
+     */
+    private File resolvesSaveDirectory() {
+        File extDir = getExternalFilesDir(null);
+        if (extDir != null) {
+            extDir.mkdirs();
+            Log.i(TAG, "Diretório de save externo: " + extDir.getAbsolutePath());
+            return extDir;
+        }
+        Log.i(TAG, "Armazenamento externo indisponível – usando armazenamento interno.");
+        return getFilesDir();
+    }
+
+    /**
+     * Para Android 9 e abaixo, solicita WRITE_EXTERNAL_STORAGE em tempo de execução.
+     */
+    private void requestStoragePermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
+        if (checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(
+                new String[]{
+                    Manifest.permission.READ_EXTERNAL_STORAGE,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+                },
+                REQ_STORAGE_PERMISSION
+            );
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_STORAGE_PERMISSION) {
+            // Re-resolve o diretório após concessão da permissão e atualiza o caminho do save
+            File saveDir = resolvesSaveDirectory();
+            File saveFile = new File(saveDir, NATIVE_SAVE_FILENAME);
+            nativeSavePath = saveFile.getAbsolutePath();
+            nativeGameView.setSavePath(nativeSavePath);
+            Log.i(TAG, "Permissão de armazenamento concedida. Novo caminho de save: " + nativeSavePath);
+
+            // Atualiza botão CONTINUE com base no save no novo caminho
+            if (saveFile.exists() && saveFile.length() > 0) {
+                btnContinueGame.setVisibility(View.VISIBLE);
+                btnStartGame.setText("NOVO JOGO");
+            } else {
+                btnContinueGame.setVisibility(View.GONE);
+                btnStartGame.setText("▶ INICIAR JOGO");
+            }
         }
     }
 }
