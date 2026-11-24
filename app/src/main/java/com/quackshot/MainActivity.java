@@ -1,0 +1,375 @@
+package com.quackshot;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.os.Build;
+import android.os.Bundle;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import com.quackshot.ra.Achievement;
+import com.quackshot.ra.RetroAchievementsManager;
+
+import java.util.List;
+
+public class MainActivity extends Activity implements RetroAchievementsManager.AchievementListener {
+    private static final String TAG = "MainActivity";
+    private RetroAchievementsManager raManager;
+    private ImageView titleImageView;
+    private Button btnStartGame;
+    private LinearLayout raButtonContainer;
+    private TextView raStatusText;
+    private NativeGameView nativeGameView;
+    private boolean gameStarted = false;
+
+    private String extractedRomPath = null;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        // Garantir modo sem barra de título e tela cheia
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
+        getWindow().setFlags(
+            WindowManager.LayoutParams.FLAG_FULLSCREEN,
+            WindowManager.LayoutParams.FLAG_FULLSCREEN
+        );
+
+        // Manter a tela ligada durante o jogo/tela de título
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        setContentView(R.layout.activity_main);
+        hideSystemUI();
+
+        titleImageView = (ImageView) findViewById(R.id.title_image_view);
+        btnStartGame = (Button) findViewById(R.id.btn_start_game);
+        raButtonContainer = (LinearLayout) findViewById(R.id.ra_button_container);
+        raStatusText = (TextView) findViewById(R.id.ra_status_text);
+        nativeGameView = (NativeGameView) findViewById(R.id.native_game_view);
+
+        // Inicializar RetroAchievements
+        raManager = RetroAchievementsManager.getInstance(this);
+        raManager.setListener(this);
+
+        updateRaButtonLabel();
+
+        // Botão dedicado com ícone do troféu para login no RetroAchievements (não obrigatório)
+        raButtonContainer.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (!raManager.isLoggedIn()) {
+                    showRetroAchievementsLoginDialog();
+                } else {
+                    showAccountDetailsDialog();
+                }
+            }
+        });
+
+        // Botão para entrar direto no jogo (login não é obrigatório)
+        btnStartGame.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startGameplay();
+            }
+        });
+
+        // Inicializar / Extrair ROM embutida no storage local
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                extractedRomPath = RomLoader.getOrExtractRomPath(MainActivity.this);
+                Log.i(TAG, "ROM carregada e pronta em: " + extractedRomPath);
+            }
+        }).start();
+    }
+
+    private void updateRaButtonLabel() {
+        if (raManager.isLoggedIn()) {
+            raStatusText.setText(raManager.getUsername());
+        } else {
+            raStatusText.setText("Login RA");
+        }
+    }
+
+    private void startGameplay() {
+        if (gameStarted) return;
+        gameStarted = true;
+
+        Log.i(TAG, "Iniciando Gameplay direta...");
+
+        // Ocultar elementos da interface inicial
+        titleImageView.setVisibility(View.GONE);
+        btnStartGame.setVisibility(View.GONE);
+        raButtonContainer.setVisibility(View.GONE);
+
+        if (extractedRomPath == null) {
+            extractedRomPath = RomLoader.getOrExtractRomPath(this);
+        }
+
+        // Iniciar loop na camada nativa
+        nativeGameView.startGame(extractedRomPath);
+        hideSystemUI();
+    }
+
+    private void showAccountDetailsDialog() {
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle("RetroAchievements");
+        builder.setMessage("Conectado como: " + raManager.getUsername() + "\nConquistas carregadas: " + raManager.getAchievements().size());
+
+        builder.setPositiveButton("OK", new DialogInterface.OnClickListener() {
+            @Override
+            public void onClick(DialogInterface dialog, int which) {
+                dialog.dismiss();
+                hideSystemUI();
+            }
+        });
+
+        builder.setNegativeButton("Desconectar (Logout)", new DialogInterface.OnClickListener() {
+            @Override
+            public void onClick(DialogInterface dialog, int which) {
+                raManager.logout();
+                updateRaButtonLabel();
+                Toast.makeText(MainActivity.this, "Desconectado do RetroAchievements", Toast.LENGTH_SHORT).show();
+                hideSystemUI();
+            }
+        });
+
+        AlertDialog dialog = builder.create();
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface d) {
+                hideSystemUI();
+            }
+        });
+        dialog.show();
+    }
+
+    private void showRetroAchievementsLoginDialog() {
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle("Login RetroAchievements");
+
+        View dialogView = getLayoutInflater().inflate(R.layout.dialog_ra_login, null);
+        final EditText editUser = (EditText) dialogView.findViewById(R.id.ra_username);
+        final EditText editPass = (EditText) dialogView.findViewById(R.id.ra_password);
+        builder.setView(dialogView);
+
+        builder.setPositiveButton("Entrar", new DialogInterface.OnClickListener() {
+            @Override
+            public void onClick(DialogInterface dialog, int which) {
+                String user = editUser.getText().toString().trim();
+                String pass = editPass.getText().toString().trim();
+                if (!user.isEmpty() && !pass.isEmpty()) {
+                    Toast.makeText(MainActivity.this, "Conectando...", Toast.LENGTH_SHORT).show();
+                    raManager.login(user, pass);
+                }
+            }
+        });
+
+        builder.setNegativeButton("Cancelar", new DialogInterface.OnClickListener() {
+            @Override
+            public void onClick(DialogInterface dialog, int which) {
+                dialog.dismiss();
+                hideSystemUI();
+            }
+        });
+
+        AlertDialog dialog = builder.create();
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface d) {
+                hideSystemUI();
+            }
+        });
+        dialog.show();
+    }
+
+    @Override
+    public void onLoginSuccess(final String username) {
+        updateRaButtonLabel();
+        Toast.makeText(this, "Conectado ao RetroAchievements: " + username, Toast.LENGTH_LONG).show();
+    }
+
+    @Override
+    public void onLoginFailed(final String errorMessage) {
+        Toast.makeText(this, "Erro RetroAchievements: " + errorMessage, Toast.LENGTH_LONG).show();
+    }
+
+    @Override
+    public void onAchievementsLoaded(List<Achievement> achievements) {
+        Log.i(TAG, "Conquistas carregadas para Quackshot: " + achievements.size());
+        Toast.makeText(this, "RetroAchievements: " + achievements.size() + " conquistas ativas!", Toast.LENGTH_SHORT).show();
+    }
+
+    @Override
+    public void onAchievementUnlocked(Achievement achievement) {
+        Toast toast = Toast.makeText(
+                this,
+                "🏆 Conquista Desbloqueada!\n" + achievement.getTitle() + " (" + achievement.getPoints() + " pts)\n" + achievement.getDescription(),
+                Toast.LENGTH_LONG
+        );
+        toast.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL, 0, 40);
+        toast.show();
+    }
+
+    // Genesis Pad Button Bits (genesis_bus.h)
+    private static final int GPAD_UP    = 0x01;
+    private static final int GPAD_DOWN  = 0x02;
+    private static final int GPAD_LEFT  = 0x04;
+    private static final int GPAD_RIGHT = 0x08;
+    private static final int GPAD_B     = 0x10;
+    private static final int GPAD_C     = 0x20;
+    private static final int GPAD_A     = 0x40;
+    private static final int GPAD_START = 0x80;
+    private static final int GPAD_X     = 0x100;
+    private static final int GPAD_Y     = 0x200;
+    private static final int GPAD_Z     = 0x400;
+    private static final int GPAD_MODE  = 0x800;
+
+    private int currentKeyMask = 0;
+    private int currentDpadMask = 0;
+    private int currentJoystickMask = 0;
+
+    private void updatePadState() {
+        if (nativeGameView != null) {
+            int totalMask = currentKeyMask | currentDpadMask | currentJoystickMask;
+            nativeGameView.setPadState(totalMask);
+        }
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (gameStarted) {
+            int bit = getGpadBitForKey(keyCode);
+            if (bit != 0) {
+                currentKeyMask |= bit;
+                updatePadState();
+                return true;
+            }
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+
+    @Override
+    public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if (gameStarted) {
+            int bit = getGpadBitForKey(keyCode);
+            if (bit != 0) {
+                currentKeyMask &= ~bit;
+                updatePadState();
+                return true;
+            }
+        }
+        return super.onKeyUp(keyCode, event);
+    }
+
+    @Override
+    public boolean onGenericMotionEvent(MotionEvent event) {
+        if (gameStarted && (event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
+            if (event.getAction() == MotionEvent.ACTION_MOVE) {
+                // Analógico Esquerdo / D-pad Axis
+                float axisX = event.getAxisValue(MotionEvent.AXIS_X);
+                float axisY = event.getAxisValue(MotionEvent.AXIS_Y);
+                float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
+                float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
+
+                int joyMask = 0;
+                float DEADZONE = 0.35f;
+
+                if (axisX < -DEADZONE || hatX < -DEADZONE) {
+                    joyMask |= GPAD_LEFT;
+                } else if (axisX > DEADZONE || hatX > DEADZONE) {
+                    joyMask |= GPAD_RIGHT;
+                }
+
+                if (axisY < -DEADZONE || hatY < -DEADZONE) {
+                    joyMask |= GPAD_UP;
+                } else if (axisY > DEADZONE || hatY > DEADZONE) {
+                    joyMask |= GPAD_DOWN;
+                }
+
+                currentJoystickMask = joyMask;
+                updatePadState();
+                return true;
+            }
+        }
+        return super.onGenericMotionEvent(event);
+    }
+
+    private int getGpadBitForKey(int keyCode) {
+        switch (keyCode) {
+            // Direcionais
+            case KeyEvent.KEYCODE_DPAD_UP:
+                return GPAD_UP;
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                return GPAD_DOWN;
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+                return GPAD_LEFT;
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                return GPAD_RIGHT;
+
+            // Botões de Ação do Gamepad Android
+            // Mega Drive 3 botões: A, B, C. No QuackShot: A=Plunger/arma, B=Pular, C=Chamar/Menu
+            // Gamepad padrão (Xbox / PS / Genérico):
+            // BUTTON_X -> Genesis A
+            // BUTTON_A -> Genesis B (Pulo)
+            // BUTTON_B -> Genesis C
+            // BUTTON_Y -> Genesis X
+            case KeyEvent.KEYCODE_BUTTON_X:
+                return GPAD_A;
+            case KeyEvent.KEYCODE_BUTTON_A:
+                return GPAD_B;
+            case KeyEvent.KEYCODE_BUTTON_B:
+                return GPAD_C;
+            case KeyEvent.KEYCODE_BUTTON_Y:
+                return GPAD_X;
+
+            case KeyEvent.KEYCODE_BUTTON_START:
+            case KeyEvent.KEYCODE_BUTTON_SELECT:
+            case KeyEvent.KEYCODE_ENTER:
+                return GPAD_START;
+
+            case KeyEvent.KEYCODE_BUTTON_L1:
+                return GPAD_MODE;
+            case KeyEvent.KEYCODE_BUTTON_R1:
+                return GPAD_Z;
+
+            default:
+                return 0;
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            hideSystemUI();
+        }
+    }
+
+    private void hideSystemUI() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+            View decorView = getWindow().getDecorView();
+            decorView.setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_FULLSCREEN
+            );
+        }
+    }
+}
