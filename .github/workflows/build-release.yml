@@ -25,6 +25,18 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
+      - name: Configure Android SDK
+        run: |
+          ANDROID_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -z "$ANDROID_ROOT" ] || [ ! -d "$ANDROID_ROOT" ]; then
+            ANDROID_ROOT="/usr/local/lib/android/sdk"
+          fi
+          echo "ANDROID_HOME=$ANDROID_ROOT" >> $GITHUB_ENV
+          CMDLINE_BIN=$(find "$ANDROID_ROOT/cmdline-tools" -name sdkmanager -printf "%h\n" 2>/dev/null | head -n 1)
+          if [ -n "$CMDLINE_BIN" ]; then
+            echo "$CMDLINE_BIN" >> $GITHUB_PATH
+          fi
+
       - name: Accept Android Licenses & Install Packages
         run: |
           yes | sdkmanager --licenses || true
