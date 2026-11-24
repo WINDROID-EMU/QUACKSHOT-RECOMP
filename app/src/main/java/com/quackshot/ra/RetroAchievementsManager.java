@@ -48,6 +48,10 @@ public class RetroAchievementsManager {
         this.username = prefs.getString(KEY_USERNAME, null);
         this.token = prefs.getString(KEY_TOKEN, null);
         this.mainHandler = new Handler(Looper.getMainLooper());
+
+        if (isLoggedIn()) {
+            loadGameAchievements(GAME_ID_QUACKSHOT);
+        }
     }
 
     public static synchronized RetroAchievementsManager getInstance(Context context) {
@@ -178,9 +182,68 @@ public class RetroAchievementsManager {
                                 if (listener != null) listener.onAchievementsLoaded(achievements);
                             }
                         });
+
+                        // Sincronizar quais conquistas o usuário já desbloqueou nesta conta
+                        syncUserUnlocks(gameId);
                     }
                 } catch (Exception e) {
                     Log.e(TAG, "Erro ao carregar conquistas", e);
+                }
+            }
+        }).start();
+    }
+
+    public void syncUserUnlocks(final int gameId) {
+        if (!isLoggedIn()) return;
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String query = String.format("r=startsession&u=%s&t=%s&g=%d",
+                            URLEncoder.encode(username, "UTF-8"),
+                            URLEncoder.encode(token, "UTF-8"),
+                            gameId);
+
+                    String response = executePost(query);
+                    JSONObject json = new JSONObject(response);
+
+                    if (json.optBoolean("Success", false)) {
+                        java.util.Set<Integer> unlockedIds = new java.util.HashSet<>();
+                        JSONArray hardUnlocks = json.optJSONArray("HardcoreUnlocks");
+                        if (hardUnlocks != null) {
+                            for (int i = 0; i < hardUnlocks.length(); i++) {
+                                JSONObject u = hardUnlocks.optJSONObject(i);
+                                if (u != null) {
+                                    unlockedIds.add(u.optInt("ID", 0));
+                                }
+                            }
+                        }
+                        JSONArray softUnlocks = json.optJSONArray("Unlocks");
+                        if (softUnlocks != null) {
+                            for (int i = 0; i < softUnlocks.length(); i++) {
+                                JSONObject u = softUnlocks.optJSONObject(i);
+                                if (u != null) {
+                                    unlockedIds.add(u.optInt("ID", 0));
+                                }
+                            }
+                        }
+
+                        for (Achievement a : achievements) {
+                            if (unlockedIds.contains(a.getId())) {
+                                a.setUnlocked(true);
+                            }
+                        }
+
+                        mainHandler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (listener != null) listener.onAchievementsLoaded(achievements);
+                            }
+                        });
+                    }
+                } catch (Exception e) {
+                    Log.w(TAG, "Falha ao sincronizar conquistas desbloqueadas do usuário", e);
                 }
             }
         }).start();

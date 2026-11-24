@@ -17,6 +17,8 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -210,7 +212,107 @@ public class MainActivity extends Activity implements RetroAchievementsManager.A
     @Override
     public void onAchievementsLoaded(List<Achievement> achievements) {
         Log.i(TAG, "Conquistas carregadas para Quackshot: " + achievements.size());
-        Toast.makeText(this, "RetroAchievements: " + achievements.size() + " conquistas ativas!", Toast.LENGTH_SHORT).show();
+        if (achievementsAdapter != null) {
+            achievementsAdapter.notifyDataSetChanged();
+        }
+        updateAchievementsDialogSummary();
+    }
+
+    private AlertDialog achievementsDialog = null;
+    private com.quackshot.ra.AchievementAdapter achievementsAdapter = null;
+    private TextView achievementsSummaryTextView = null;
+    private ProgressBar achievementsProgressBar = null;
+    private TextView achievementsEmptyTextView = null;
+    private boolean isL2TriggerPressed = false;
+
+    private void showAchievementsPopup() {
+        if (isFinishing()) return;
+
+        if (achievementsDialog != null && achievementsDialog.isShowing()) {
+            return; // Já aberto
+        }
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        View dialogView = getLayoutInflater().inflate(R.layout.dialog_achievements_list, null);
+        builder.setView(dialogView);
+
+        achievementsSummaryTextView = (TextView) dialogView.findViewById(R.id.achievements_summary_text);
+        achievementsProgressBar = (ProgressBar) dialogView.findViewById(R.id.achievements_progress);
+        achievementsEmptyTextView = (TextView) dialogView.findViewById(R.id.achievements_empty_text);
+        ListView listView = (ListView) dialogView.findViewById(R.id.achievements_list_view);
+        Button btnClose = (Button) dialogView.findViewById(R.id.btn_close_achievements);
+
+        final List<Achievement> achList = raManager.getAchievements();
+        achievementsAdapter = new com.quackshot.ra.AchievementAdapter(this, achList);
+        listView.setAdapter(achievementsAdapter);
+
+        updateAchievementsDialogSummary();
+
+        // Se estiver logado mas a lista estiver vazia, tentar carregar
+        if (raManager.isLoggedIn()) {
+            if (achList.isEmpty()) {
+                achievementsProgressBar.setVisibility(View.VISIBLE);
+                raManager.loadGameAchievements(RetroAchievementsManager.GAME_ID_QUACKSHOT);
+            } else {
+                raManager.syncUserUnlocks(RetroAchievementsManager.GAME_ID_QUACKSHOT);
+            }
+        }
+
+        achievementsDialog = builder.create();
+        if (btnClose != null) {
+            btnClose.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    achievementsDialog.dismiss();
+                }
+            });
+        }
+
+        achievementsDialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface dialog) {
+                hideSystemUI();
+            }
+        });
+
+        achievementsDialog.show();
+    }
+
+    private void updateAchievementsDialogSummary() {
+        if (achievementsSummaryTextView == null) return;
+
+        if (!raManager.isLoggedIn()) {
+            achievementsSummaryTextView.setText("Não conectado ao RetroAchievements");
+            if (achievementsEmptyTextView != null) achievementsEmptyTextView.setVisibility(View.VISIBLE);
+            if (achievementsProgressBar != null) achievementsProgressBar.setVisibility(View.GONE);
+            return;
+        }
+
+        List<Achievement> list = raManager.getAchievements();
+        if (list.isEmpty()) {
+            achievementsSummaryTextView.setText("Carregando lista de conquistas...");
+            if (achievementsEmptyTextView != null) achievementsEmptyTextView.setVisibility(View.GONE);
+        } else {
+            if (achievementsEmptyTextView != null) achievementsEmptyTextView.setVisibility(View.GONE);
+            if (achievementsProgressBar != null) achievementsProgressBar.setVisibility(View.GONE);
+
+            int total = list.size();
+            int unlockedCount = 0;
+            int totalPoints = 0;
+            int userPoints = 0;
+
+            for (Achievement a : list) {
+                totalPoints += a.getPoints();
+                if (a.isUnlocked()) {
+                    unlockedCount++;
+                    userPoints += a.getPoints();
+                }
+            }
+
+            String summary = String.format("Usuário: %s | %d/%d Desbloqueadas (%d/%d pts)",
+                    raManager.getUsername(), unlockedCount, total, userPoints, totalPoints);
+            achievementsSummaryTextView.setText(summary);
+        }
     }
 
     @Override
@@ -251,6 +353,11 @@ public class MainActivity extends Activity implements RetroAchievementsManager.A
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_L2) {
+            showAchievementsPopup();
+            return true;
+        }
+
         if (gameStarted) {
             int bit = getGpadBitForKey(keyCode);
             if (bit != 0) {
@@ -264,6 +371,10 @@ public class MainActivity extends Activity implements RetroAchievementsManager.A
 
     @Override
     public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_L2) {
+            return true;
+        }
+
         if (gameStarted) {
             int bit = getGpadBitForKey(keyCode);
             if (bit != 0) {
@@ -277,32 +388,50 @@ public class MainActivity extends Activity implements RetroAchievementsManager.A
 
     @Override
     public boolean onGenericMotionEvent(MotionEvent event) {
-        if (gameStarted && (event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
+        if ((event.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                || (event.getSource() & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD) {
             if (event.getAction() == MotionEvent.ACTION_MOVE) {
-                // Analógico Esquerdo / D-pad Axis
-                float axisX = event.getAxisValue(MotionEvent.AXIS_X);
-                float axisY = event.getAxisValue(MotionEvent.AXIS_Y);
-                float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
-                float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
+                // Checar gatilho L2 analógico (AXIS_LTRIGGER ou AXIS_BRAKE)
+                float l2Value = Math.max(
+                        event.getAxisValue(MotionEvent.AXIS_LTRIGGER),
+                        event.getAxisValue(MotionEvent.AXIS_BRAKE)
+                );
 
-                int joyMask = 0;
-                float DEADZONE = 0.35f;
-
-                if (axisX < -DEADZONE || hatX < -DEADZONE) {
-                    joyMask |= GPAD_LEFT;
-                } else if (axisX > DEADZONE || hatX > DEADZONE) {
-                    joyMask |= GPAD_RIGHT;
+                if (l2Value > 0.5f) {
+                    if (!isL2TriggerPressed) {
+                        isL2TriggerPressed = true;
+                        showAchievementsPopup();
+                    }
+                } else if (l2Value < 0.2f) {
+                    isL2TriggerPressed = false;
                 }
 
-                if (axisY < -DEADZONE || hatY < -DEADZONE) {
-                    joyMask |= GPAD_UP;
-                } else if (axisY > DEADZONE || hatY > DEADZONE) {
-                    joyMask |= GPAD_DOWN;
-                }
+                if (gameStarted) {
+                    // Analógico Esquerdo / D-pad Axis
+                    float axisX = event.getAxisValue(MotionEvent.AXIS_X);
+                    float axisY = event.getAxisValue(MotionEvent.AXIS_Y);
+                    float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
+                    float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
 
-                currentJoystickMask = joyMask;
-                updatePadState();
-                return true;
+                    int joyMask = 0;
+                    float DEADZONE = 0.35f;
+
+                    if (axisX < -DEADZONE || hatX < -DEADZONE) {
+                        joyMask |= GPAD_LEFT;
+                    } else if (axisX > DEADZONE || hatX > DEADZONE) {
+                        joyMask |= GPAD_RIGHT;
+                    }
+
+                    if (axisY < -DEADZONE || hatY < -DEADZONE) {
+                        joyMask |= GPAD_UP;
+                    } else if (axisY > DEADZONE || hatY > DEADZONE) {
+                        joyMask |= GPAD_DOWN;
+                    }
+
+                    currentJoystickMask = joyMask;
+                    updatePadState();
+                    return true;
+                }
             }
         }
         return super.onGenericMotionEvent(event);
