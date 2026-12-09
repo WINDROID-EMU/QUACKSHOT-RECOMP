@@ -1,0 +1,35 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "QuackShot Starring Donald Duck",
+  "wikidata": "Q2287101",
+  "system": "Genesis",
+  "type": "recomp",
+  "original": {
+    "region": "Japan, USA, Europe",
+    "revision": "00",
+    "serial": "GM 00004054-00",
+    "sha1": "1cf510194a472f024c3d7afd8e048cb6a62fef03"
+  },
+  "project": "QuackShot Recomp",
+  "status": "released",
+  "targets": ["Android", "Linux"],
+  "toolchain": "Genesis Recomp",
+  "approach": "Static recompilation of the original Genesis ROM with native Android and desktop runtimes.",
+  "maintainers": [
+    {
+      "name": "WINDROID-EMU",
+      "link": "https://github.com/WINDROID-EMU"
+    }
+  ],
+  "links": [
+    {
+      "label": "Repository",
+      "url": "https://github.com/WINDROID-EMU/QUACKSHOT-RECOMP"
+    },
+    {
+      "label": "recomp.board",
+      "url": "https://recomp.fyi/game/quackshot-genesis"
+    }
+  ],
+  "notes": "Public Android ARM64 APK releases are published from the main branch."
+}
